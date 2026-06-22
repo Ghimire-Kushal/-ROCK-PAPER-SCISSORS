@@ -221,8 +221,11 @@
   .rolebadge{margin-left:auto;font-size:11px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase;padding:5px 12px;border-radius:20px;}
   .rolebadge.admin{background:rgba(255,61,129,.18);color:var(--p1);}
   .rolebadge.operator{background:rgba(34,211,238,.18);color:var(--c1);}
-  /* operator restrictions */
+  .rolebadge.player{background:rgba(255,210,60,.18);color:var(--gold);}
+  /* operator/player restrictions */
   body.role-operator .admin-only{display:none !important;}
+  body.role-player   .admin-only{display:none !important;}
+
 
   /* ---- admin overlay ---- */
   .admin{
@@ -310,10 +313,11 @@
         <p id="subtitle">IT FESTIVAL · ROCK PAPER SCISSORS</p>
       </div>
       <div class="scorewrap">
-        <div class="scorecard you"><span class="who">You</span><span class="num" id="sYou">0</span></div>
+        <div class="scorecard you"><span class="who" id="whoLabel">You</span><span class="num" id="sYou">0</span></div>
         <div class="vsmini"><span>VS</span><small>Best of 3</small></div>
         <div class="scorecard cpu"><span class="who">Machine</span><span class="num" id="sCpu">0</span></div>
         <button class="iconbtn" id="soundBtn" title="Sound">🔊</button>
+        <button class="iconbtn" id="topLogoutBtn" title="Log out">🚪</button>
       </div>
     </header>
 
@@ -346,7 +350,7 @@
   <div class="lock" id="lock">
     <div class="lockcard">
       <div class="logo" id="lockLogo">APOLLO RPS</div>
-      <div class="tag">Staff sign in</div>
+      <div class="tag">Sign in to play</div>
       <div class="field"><label>Username</label><input id="luser" autocomplete="username" /></div>
       <div class="field"><label>Password</label><input id="lpass" type="password" autocomplete="current-password" /></div>
       <div class="lockerr" id="lockErr"></div>
@@ -405,6 +409,7 @@
         <div class="group">
           <div class="switch"><span>🔊 Sound effects</span><div class="toggle on" id="sndToggle"></div></div>
           <div class="switch" style="margin-top:14px;"><span>↩️ Auto-reset after result (booth mode)</span><div class="toggle on" id="autoToggle"></div></div>
+          <div class="switch" style="margin-top:14px;"><span>🏆 Player can win the match (Best of 3)</span><div class="toggle on" id="winMatchToggle"></div></div>
         </div>
 
         <div class="rowbtns">
@@ -427,10 +432,10 @@ const CONFIG = {
   // Defaults below:  admin / apollo123   ·   operator / spin123
   // To change a password: run sha256("yourNewPass") and paste the hash here.
   accounts: [
-    { username:"admin",    role:"admin",    hash:"15da1cc6ebf7b7b13225c0d6d89e8cab4d40d4672c226618f1e74e5515685f2c" },
-    { username:"operator", role:"operator", hash:"fdc84f72f2465b712c72d70b3504fcd6d6e8b0dbbd0630a571729b28a04b98d8" }
+    { username:"player", role:"player", hash:"432bda610a51ad873141f9a27c4970d8bbb89a98c853b4a04b2eb8e2eecdbd71" }, // play123
+    { username:"admin",  role:"admin",  hash:"240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9" }  // admin123
   ],
-  defaults: { winPct:50, drawPct:0, sound:true, autoReset:true },
+  defaults: { winPct:50, drawPct:0, sound:true, autoReset:true, canWinMatch:true },
   autoResetMs: 7000                 // booth auto-return to idle
 };
 
@@ -471,6 +476,7 @@ const state = {
   drawPct: saved.drawPct ?? CONFIG.defaults.drawPct,
   sound:   saved.sound   ?? CONFIG.defaults.sound,
   autoReset: saved.autoReset ?? CONFIG.defaults.autoReset,
+  canWinMatch: saved.canWinMatch ?? CONFIG.defaults.canWinMatch,
   forceQueue: [],          // e.g. ['win','lose'] consumed front-first
   scoreYou:0, scoreCpu:0,
   rounds:0, wins:0, draws:0, losses:0,
@@ -479,7 +485,7 @@ const state = {
   role: saved.role ?? null,         // 'admin' | 'operator' | null
   username: saved.username ?? null
 };
-function persist(){ Store.write({winPct:state.winPct,drawPct:state.drawPct,sound:state.sound,autoReset:state.autoReset,role:state.role,username:state.username}); }
+function persist(){ Store.write({winPct:state.winPct,drawPct:state.drawPct,sound:state.sound,autoReset:state.autoReset,canWinMatch:state.canWinMatch,role:state.role,username:state.username}); }
 
 /* ---------- elements ---------- */
 const $ = id => document.getElementById(id);
@@ -590,11 +596,16 @@ async function playRound(playerMove){
   }
   updateScore(); updateStats();
 
-  // best of 3 — first to 2 round wins takes the match
-  if(state.scoreYou>=2 || state.scoreCpu>=2){
+  // best of 3 match check
+  const playerCanClench = state.canWinMatch && state.scoreYou >= 2;
+  const cpuClench       = state.scoreCpu >= 2;
+  const allThreePlayed  = (state.scoreYou + state.scoreCpu + state.draws) >= 3
+                          || (!state.canWinMatch && state.scoreYou >= 2);
+
+  if(playerCanClench || cpuClench || (!state.canWinMatch && allThreePlayed)){
     state.matchOver = true;
     await sleep(950);
-    if(state.scoreYou>=2){
+    if(playerCanClench){
       setShout('🏆 MATCH WON!'); setSub('Best of 3 — you take it!');
       sfx.win(); confettiBurst(); confettiBurst();
     } else {
@@ -697,35 +708,50 @@ $('admin').addEventListener('click',e=>{ if(e.target===$('admin')) closeAdmin();
 
 /* ---------- login / roles ---------- */
 $('lockLogo').textContent = CONFIG.title;
-function applyRole(role,username){
-  state.role=role; state.username=username; persist();
-  document.body.classList.toggle('role-operator', role==='operator');
-  const rb=$('roleBadge'); rb.textContent=role; rb.className='rolebadge '+role;
+
+function applyRole(role, username){
+  state.role = role; state.username = username; persist();
+  document.body.classList.toggle('role-player', role === 'player');
+  document.body.classList.remove('role-operator');
+  const rb = $('roleBadge');
+  rb.textContent = role;
+  rb.className = 'rolebadge ' + role;
+  $('whoLabel').textContent = (role === 'player') ? 'You' : 'You';
 }
+
+function showLock(){
+  $('lock').style.display = 'flex';
+  $('luser').value = ''; $('lpass').value = ''; $('lockErr').textContent = '';
+  setTimeout(()=>$('luser').focus(), 50);
+}
+
 function doLogin(){
-  const u=$('luser').value.trim(), p=$('lpass').value;
-  const acc=CONFIG.accounts.find(a=>a.username===u && a.hash===sha256(p));
-  if(!acc){ $('lockErr').textContent='Wrong username or password'; $('lpass').value=''; $('lpass').focus(); return; }
+  const u = $('luser').value.trim(), p = $('lpass').value;
+  const acc = CONFIG.accounts.find(a => a.username === u && a.hash === sha256(p));
+  if(!acc){ $('lockErr').textContent = 'Wrong username or password'; $('lpass').value = ''; $('lpass').focus(); return; }
   applyRole(acc.role, acc.username);
-  $('lockErr').textContent=''; $('lpass').value='';
-  $('lock').style.display='none';
+  $('lockErr').textContent = ''; $('lpass').value = '';
+  $('lock').style.display = 'none';
 }
 $('signinBtn').addEventListener('click', doLogin);
-$('luser').addEventListener('keydown',e=>{ if(e.key==='Enter') $('lpass').focus(); });
-$('lpass').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
-$('logoutBtn').addEventListener('click',()=>{
-  state.role=null; state.username=null; persist();
-  closeAdmin(); document.body.classList.remove('role-operator');
-  $('luser').value=''; $('lpass').value=''; $('lockErr').textContent='';
-  $('lock').style.display='flex'; setTimeout(()=>$('luser').focus(),50);
-});
+$('luser').addEventListener('keydown', e=>{ if(e.key==='Enter') $('lpass').focus(); });
+$('lpass').addEventListener('keydown', e=>{ if(e.key==='Enter') doLogin(); });
 
-/* restore session if already signed in today */
+function doLogout(){
+  state.role = null; state.username = null; persist();
+  closeAdmin();
+  document.body.classList.remove('role-operator', 'role-player');
+  showLock();
+}
+$('logoutBtn').addEventListener('click', doLogout);
+$('topLogoutBtn').addEventListener('click', doLogout);
+
+/* restore session */
 if(state.role){
-  applyRole(state.role, state.username||state.role);
-  $('lock').style.display='none';
+  applyRole(state.role, state.username || state.role);
+  $('lock').style.display = 'none';
 } else {
-  setTimeout(()=>$('luser').focus(),50);
+  showLock();
 }
 
 /* sliders: win + draw, lose = remainder */
@@ -760,7 +786,8 @@ function renderQueue(){
 function setToggle(el,on){ el.classList.toggle('on',on); }
 $('sndToggle').addEventListener('click',()=>{ state.sound=!state.sound; syncToggles(); refreshSoundBtn(); persist(); });
 $('autoToggle').addEventListener('click',()=>{ state.autoReset=!state.autoReset; syncToggles(); persist(); });
-function syncToggles(){ setToggle($('sndToggle'),state.sound); setToggle($('autoToggle'),state.autoReset); }
+$('winMatchToggle').addEventListener('click',()=>{ state.canWinMatch=!state.canWinMatch; syncToggles(); persist(); });
+function syncToggles(){ setToggle($('sndToggle'),state.sound); setToggle($('autoToggle'),state.autoReset); setToggle($('winMatchToggle'),state.canWinMatch); }
 
 $('resetScore').addEventListener('click',()=>{
   state.scoreYou=0;state.scoreCpu=0;state.rounds=0;state.wins=0;state.draws=0;state.losses=0;
